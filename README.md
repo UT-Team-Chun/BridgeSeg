@@ -178,6 +178,7 @@ python scripts/predict.py --checkpoint checkpoints/bridgeseg_ds2_window.pth --in
 | `--max_points` | from checkpoint | size of the sampler pool (4 M for the released model) |
 | `--sampler` | from checkpoint | override the sampler (normally leave unset) |
 | `--no_color` | off | ignore RGB, e.g. for intensity-only scans |
+| `--num_points` | 4096 | points per network sample; a larger value (e.g. 16384) gives denser samples, see `CHANGELOG.md` |
 | `--batch_size` | 16 | samples per GPU batch; lower it if you run out of GPU memory |
 
 **Outputs** per input file:

@@ -31,6 +31,9 @@ def main():
                     help='size of the sampler pool used for inference (0 = value stored in the checkpoint)')
     ap.add_argument('--sampler', default=None, choices=['density', 'uniform'],
                     help='point sampler; default = the one stored in the checkpoint (must match training)')
+    ap.add_argument('--num_points', type=int, default=4096,
+                    help='points per network sample (training used 4096); larger samples are denser, '
+                         'e.g. 16384 in global mode (see CHANGELOG.md); lower --batch_size if memory runs out')
     ap.add_argument('--batch_size', type=int, default=16)
     ap.add_argument('--no_color', action='store_true', help='ignore RGB (feed ones), e.g. for intensity-only scans')
     ap.add_argument('--evaluate', action='store_true', help='compute metrics if the input has labels (default: auto)')
@@ -49,7 +52,7 @@ def main():
         xyz, rgb, gt = read_point_cloud(f)
         if a.no_color:
             rgb = np.ones_like(rgb)
-        labels, prob = predict(model, xyz, rgb, votes=a.votes, max_points=a.max_points or None, sampler=a.sampler,
+        labels, prob = predict(model, xyz, rgb, num_points=a.num_points, votes=a.votes, max_points=a.max_points or None, sampler=a.sampler,
                                batch_size=a.batch_size, return_probs=True, progress=True)
         write_las(out / f'{f.stem}_pred.las', xyz, labels, rgb, extra={'confidence': prob.max(1)})
         dist = {CLASS_NAMES[i]: round(100 * float((labels == i).mean()), 2) for i in range(len(CLASS_NAMES))}
