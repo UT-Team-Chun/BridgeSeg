@@ -34,7 +34,7 @@ labels = bridgeseg.predict(model, xyz, rgb)                  # (N,) int64 in 0..
 
 No labels are needed for prediction. Input = **one bridge per file, coordinates in metres**.
 
-Coding agents (Claude Code, Codex, ...): read [`AGENTS.md`](AGENTS.md) first; it lists the settings that change the result.
+Before running on new data, see the usage notes in [`AGENTS.md`](AGENTS.md) for the settings that change the result.
 
 ---
 

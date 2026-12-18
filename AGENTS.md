@@ -1,7 +1,8 @@
-# Guide for coding agents (Claude Code, Codex, Cursor, ...)
+# Usage notes
 
-Read this before running BridgeSeg on new data. It lists the decisions that change the result and
-the mistakes that make scores look wrong. Details are in `README.md` (section numbers below).
+A short checklist for running BridgeSeg on new data, whether by hand or from a script or tool.
+It lists the settings that change the result and the mistakes that make scores look wrong.
+Details are in `README.md` (section numbers below).
 
 ## 1. Minimal run
 
