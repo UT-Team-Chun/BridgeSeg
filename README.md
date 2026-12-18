@@ -34,6 +34,8 @@ labels = bridgeseg.predict(model, xyz, rgb)                  # (N,) int64 in 0..
 
 No labels are needed for prediction. Input = **one bridge per file, coordinates in metres**.
 
+Coding agents (Claude Code, Codex, ...): read [`AGENTS.md`](AGENTS.md) first; it lists the settings that change the result.
+
 ---
 
 ## 1. Classes
@@ -178,7 +180,7 @@ python scripts/predict.py --checkpoint checkpoints/bridgeseg_ds2_window.pth --in
 | `--max_points` | from checkpoint | size of the sampler pool (4 M for the released model) |
 | `--sampler` | from checkpoint | override the sampler (normally leave unset) |
 | `--no_color` | off | ignore RGB, e.g. for intensity-only scans |
-| `--num_points` | 4096 | points per network sample; a larger value (e.g. 16384) gives denser samples, see `CHANGELOG.md` |
+| `--num_points` | 4096 | points per network sample (training size). Keep 4096 for window-mode models; for global-mode models on long bridges compare 8192 / 16384 on your own labelled bridges (`AGENTS.md`) |
 | `--batch_size` | 16 | samples per GPU batch; lower it if you run out of GPU memory |
 
 **Outputs** per input file:
@@ -194,7 +196,7 @@ A 33 M-point, 80 m bridge takes about 6–7 min on an RTX 4090 (`--votes 1` ≈ 
 
 ```python
 bridgeseg.load_model(checkpoint, num_classes=5, k_neighbors=None, device=None) -> model
-bridgeseg.predict(model, xyz, rgb=None, votes=3, max_points=None, batch_size=16, seed=0,
+bridgeseg.predict(model, xyz, rgb=None, num_points=4096, votes=3, max_points=None, batch_size=16, seed=0,
                   return_probs=False, sampler=None, mode=None, window=None) -> labels[, probs]
 bridgeseg.read_point_cloud(path) -> (xyz, rgb, labels_or_None)
 bridgeseg.write_las(path, xyz, labels, rgb=None, extra=None)

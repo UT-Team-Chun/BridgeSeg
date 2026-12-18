@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased (branch `inference-num-points`)
+## 2026-12-18
+
+### Added
+- `AGENTS.md` (and `CLAUDE.md`, which imports it): a short guide for coding agents covering mode,
+  `--num_points`, label remapping and the usual causes of misleading scores.
+- `scripts/predict.py` prints a note when a global-mode model is loaded, because each sample then covers
+  the whole bridge and `--num_points` matters for long bridges. The default stays 4096 (the training
+  size); the released window-mode checkpoint already covers long bridges with overlapping 10 m windows.
+
+## 2026-12-12 (merged into `main` on 2026-12-18)
 
 ### Added
 - `scripts/predict.py --num_points N`: number of points per network sample at inference

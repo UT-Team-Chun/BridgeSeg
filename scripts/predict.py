@@ -43,6 +43,9 @@ def main():
     model = load_model(a.checkpoint, device=a.device)
     print(f'model loaded ({sum(p.numel() for p in model.parameters()):,} parameters, '
           f'K = {model.bridgeseg_config["k_neighbors"]})')
+    if model.bridgeseg_config.get('mode', 'global') == 'global':
+        print(f'note: global-mode model, each sample of {a.num_points} points covers the whole bridge. '
+              'For long bridges, compare --num_points 8192 / 16384 on a few labelled bridges (AGENTS.md section 3).')
     src = Path(a.input)
     files = [src] if src.is_file() else sorted(p for p in src.iterdir() if p.suffix.lower() in EXTS)
     out = Path(a.output); out.mkdir(parents=True, exist_ok=True)
