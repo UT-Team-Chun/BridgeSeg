@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-12-19
+
+### Added
+- `bridgeseg.recalibrate_bn(model, batches)`: re-estimates the BatchNorm running statistics ("precise
+  BN"). During training the running statistics follow only the last few dozen batches and can drift far
+  enough to ruin `eval()` predictions although the weights are fine. Every BatchNorm is reset and
+  averaged over a few hundred batches; only BatchNorm layers run in training mode.
+- `scripts/train.py --bn_recal N` (with `--bn_eval running`): does this before every validation, with N
+  batches from the training bridges drawn by the training sampler, without augmentation. The saved
+  checkpoint contains the re-estimated statistics.
+- `scripts/train.py --infer_sampler {uniform,density}`: validation predicts every point of every
+  validation bridge without labels, exactly as the test does. It also allows a `--sampler stratified`
+  model to be validated and tested on label-free input.
+- `predict(..., bn='batch' | 'running')`. The default is the `bn_eval` stored in the checkpoint;
+  checkpoints without it (including the released one) keep using batch statistics as before.
+
+### Recommended recipe for `global` mode
+`--mode global --sampler uniform --infer_sampler uniform --bn_eval running --bn_recal 200`
+(README section 7.1). Two points matter:
+- use the **same label-free sampler** for training and inference;
+- re-estimate BatchNorm with batches from the **training sampler**. Batches drawn in another way (for
+  example uniform batches for a `stratified` model) give statistics that do not fit the weights.
+
+### Changed
+- `--eval_only` and the final test use the BatchNorm setting stored in the checkpoint (before, the test
+  always used batch statistics, even when validation had used `--bn_eval running`).
+
+The default settings and the released window-mode checkpoint are unchanged.
+
 ## 2026-12-18
 
 ### Added

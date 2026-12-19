@@ -230,6 +230,9 @@ python scripts/train.py --train_dir data/train --val_dir data/val --test_dir dat
 | `--val_sample_rate` | 0.1 | the same, for validation |
 | `--pool_size` | 0 | sampler pool per bridge (0 = 4 M window / 2 M global) |
 | `--votes` | 3 | test-time passes |
+| `--bn_eval` | `batch` | BatchNorm statistics at validation/test: `batch` or `running` (stored in the checkpoint) |
+| `--bn_recal` | 0 | with `--bn_eval running`: re-estimate the running statistics from this many training batches before each validation (§7.1) |
+| `--infer_sampler` | – | validate on every point of each validation bridge, drawn with this label-free sampler |
 | `--workers` | 4 | data-loader processes |
 | `--seed` | 42 | random seed |
 | `--eval_only --checkpoint X` | | only test an existing checkpoint |
@@ -247,6 +250,25 @@ delete those files if the data change.
 
 About 19 min per epoch on DS-2 (7 training bridges, ~13 k samples per epoch) on an RTX 4090,
 i.e. ~5 h for 15 epochs.
+
+### 7.1 Training a `global`-mode model
+
+If you need whole-bridge samples (§5.1), use
+
+```bash
+python scripts/train.py --train_dir data/train --val_dir data/val --test_dir data/test --out runs/global \
+    --mode global --sampler uniform --infer_sampler uniform --bn_eval running --bn_recal 200
+```
+
+- Training and inference draw points the same label-free way, so the network sees the same class mix
+  in both.
+- With few, very different bridges per batch, BatchNorm statistics are the weak point: batch
+  statistics at inference come from a single bridge, and the running statistics kept during training
+  drift. `--bn_recal 200` re-estimates them from 200 training batches before each validation, and the
+  checkpoint stores the result. In your own code, call `bridgeseg.recalibrate_bn(model, batches)`.
+- `predict()` and `scripts/predict.py` read these settings from the checkpoint.
+
+Compare it with the default window mode on your own validation bridges before choosing.
 
 ## 8. Results
 
@@ -335,6 +357,7 @@ so that the paper's checkpoints and numbers remain reproducible:
 | very slow on a huge cloud | `--votes 1`, or a smaller `--max_points` (e.g. 2000000) |
 | colours look wrong / no RGB | `--no_color`; colours are expected in [0, 1] (0–255 and 16-bit LAS are rescaled automatically) |
 | class ids of your data differ | remap with `las_to_h5.py --label_map` |
+| validation score jumps or collapses in later epochs with `--bn_eval running` | BatchNorm running statistics drifted; add `--bn_recal 200` (§7.1) |
 | model does not transfer to a very different bridge type | fine-tune: train on a few labelled bridges of the new type, from scratch or from the released checkpoint |
 
 ## 10. Citation

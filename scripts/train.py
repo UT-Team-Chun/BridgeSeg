@@ -18,6 +18,12 @@ Defaults (= the released checkpoint):
   --fusion knn    decoder upsampling fix ('index' = original paper code)
   --alpha 0       MBrSOL hierarchy re-weighting off (paper: --alpha 80 --height_ref class --margin 0.3)
   --sched cosine  learning-rate schedule
+
+Global mode with BatchNorm recalibration, 2026-12:
+  --mode global --sampler uniform --infer_sampler uniform --bn_eval running --bn_recal 200
+  trains, validates and tests on whole-bridge samples drawn the same label-free way. Before each
+  validation the BatchNorm running statistics are re-estimated from 200 training batches
+  (bridgeseg.recalibrate_bn); --infer_sampler makes the validation predict EVERY point of each bridge.
 Test metrics (--test_dir) for label-free samplers are computed on EVERY point of each test
 bridge with the same routine as scripts/predict.py (no labels used for prediction).
 """
@@ -38,9 +44,9 @@ from torch.utils.data import DataLoader
 from bridgeseg.model import EnhancedPointNet2, BridgeStructureLoss
 from bridgeseg.dataset import BriPCDMulti
 from bridgeseg.sampling import BridgeCloudDataset, AxisWindowDataset
-from bridgeseg.inference import predict
+from bridgeseg.inference import predict, recalibrate_bn
 from bridgeseg.metrics import confusion_matrix
-import glob, h5py
+import glob, itertools, h5py
 from bridgeseg.io import CLASS_NAMES
 from bridgeseg.inference import _bn_batch_statistics
 from bridgeseg.metrics import segmentation_scores
@@ -107,6 +113,31 @@ def make_loader(data_dir, sample_rate, batch_size, train, workers, sampler='dens
                           pin_memory=True, drop_last=train)
 
 
+def read_h5_dir(d):
+    """[(name, xyz, rgb or None, labels)] for every .h5 file in d."""
+    out = []
+    for path in sorted(glob.glob(os.path.join(d, '*.h5'))):
+        with h5py.File(path, 'r') as f:
+            out.append((Path(path).stem, np.asarray(f['points']),
+                        np.asarray(f['colors'], np.float32) if 'colors' in f else None, np.asarray(f['labels'])))
+    return out
+
+
+def evaluate_clouds(model, clouds, votes, pool_size, sampler, mode, window, seed, bn, log=None):
+    """Label-free prediction of every point of every cloud (as scripts/predict.py), pooled scores."""
+    model.num_classes = NUM_CLASSES
+    cm, per_file = np.zeros((NUM_CLASSES, NUM_CLASSES), np.int64), {}
+    for name, xyz, rgb, gt in clouds:
+        pred = predict(model, xyz, rgb, votes=votes, max_points=pool_size, sampler=sampler, mode=mode,
+                       window=window, seed=seed, bn=bn)
+        c = confusion_matrix(gt, pred, NUM_CLASSES); cm += c
+        per_file[name] = sf = segmentation_scores(c, CLASS_NAMES)
+        if log:
+            log(f'  {name}: {len(xyz):,} pts  OA {sf["OA"]:.2f}  mIoU {sf["mIoU"]:.2f}')
+    s = segmentation_scores(cm, CLASS_NAMES); s['per_file'] = per_file
+    return s
+
+
 def build_model(a):
     """BridgeSeg network (other networks can be plugged in here for comparisons)."""
     return EnhancedPointNet2(NUM_CLASSES, radii_scale=a.radii_scale, k_neighbors=a.k, fusion=a.fusion)
@@ -145,6 +176,13 @@ def main(argv=None, build=None):
     ap.add_argument('--votes', type=int, default=3, help='test-time passes (label-free samplers)')
     ap.add_argument('--bn_eval', choices=['batch', 'running'], default='batch',
                     help="BatchNorm statistics at evaluation; 'batch' is robust and recommended")
+    ap.add_argument('--infer_sampler', choices=['uniform', 'density'], default=None,
+                    help='label-free sampler for validation and test; validation then predicts every point of '
+                         'each --val_dir bridge (as the test does). Use the training sampler if it is '
+                         'label-free; needed to score a --sampler stratified model without labels')
+    ap.add_argument('--bn_recal', type=int, default=0,
+                    help='with --bn_eval running: re-estimate BatchNorm running statistics from this many '
+                         'training batches (training sampler, no augmentation) before each validation (0 = off)')
     ap.add_argument('--workers', type=int, default=4)
     ap.add_argument('--max_batches', type=int, default=0, help='limit batches per epoch (quick tests)')
     ap.add_argument('--seed', type=int, default=42)
@@ -154,6 +192,8 @@ def main(argv=None, build=None):
     if build is not None:
         globals()['build_model'] = build
     a.pool_size = a.pool_size or (4_000_000 if a.mode == 'window' else 2_000_000)
+    if a.bn_recal and a.bn_eval != 'running':
+        ap.error('--bn_recal needs --bn_eval running')
 
     set_seed(a.seed)
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -168,7 +208,8 @@ def main(argv=None, build=None):
 
     config = {'num_classes': NUM_CLASSES, 'k': a.k, 'radii_scale': a.radii_scale, 'fusion': a.fusion, 'sched': a.sched, 'alpha': a.alpha, 'height_ref': a.height_ref,
               'margin': a.margin, 'epochs': a.epochs, 'batch_size': a.batch_size, 'lr': a.lr,
-              'sample_rate': a.sample_rate, 'sampler': a.sampler, 'mode': a.mode, 'window': a.window, 'pool_size': a.pool_size, 'seed': a.seed, 'train_dir': a.train_dir, 'val_dir': a.val_dir}
+              'sample_rate': a.sample_rate, 'sampler': a.sampler, 'mode': a.mode, 'window': a.window, 'pool_size': a.pool_size, 'seed': a.seed, 'train_dir': a.train_dir, 'val_dir': a.val_dir,
+              'bn_eval': a.bn_eval, 'bn_recal': a.bn_recal, 'infer_sampler': a.infer_sampler}
     model = build_model(a).to(device)
     result = {'config': config, 'n_params': sum(p.numel() for p in model.parameters())}
     log(f'config {config} | params {result["n_params"]:,} | device {device}')
@@ -176,8 +217,12 @@ def main(argv=None, build=None):
     if not a.eval_only:
         assert a.train_dir and a.val_dir, '--train_dir and --val_dir are required for training'
         train_ds, train_loader = make_loader(a.train_dir, a.sample_rate, a.batch_size, True, a.workers, a.sampler, a.pool_size, a.mode, a.window)
-        val_ds, val_loader = make_loader(a.val_dir, a.val_sample_rate, a.batch_size, False, a.workers, a.sampler, a.pool_size, a.mode, a.window)
-        log(f'train blocks {len(train_ds)} | val blocks {len(val_ds)}')
+        if a.infer_sampler:                       # label-free validation on every point of each val bridge
+            val_clouds = read_h5_dir(a.val_dir)
+            log(f'train blocks {len(train_ds)} | val bridges {len(val_clouds)} (label-free, all points)')
+        else:
+            val_ds, val_loader = make_loader(a.val_dir, a.val_sample_rate, a.batch_size, False, a.workers, a.sampler, a.pool_size, a.mode, a.window)
+            log(f'train blocks {len(train_ds)} | val blocks {len(val_ds)}')
         cw = compute_class_weights(train_ds, NUM_CLASSES)
         log(f'class weights {[round(x, 3) for x in cw.tolist()]}')
         criterion = BridgeStructureLoss(num_classes=NUM_CLASSES, alpha=a.alpha, rel_margin=a.margin,
@@ -206,7 +251,16 @@ def main(argv=None, build=None):
                     torch.nn.utils.clip_grad_norm_(model.parameters(), a.clip)
                 optimizer.step()
                 tl.update(loss.item()); ta.update(logits.argmax(1).eq(lbl).float().mean().item())
-            val = evaluate(model, val_loader, device, a.seed, bn_batch, a.max_batches)
+            if a.bn_recal:
+                train_ds.transform = False
+                recalibrate_bn(model, ((b['points'], b['colors']) for b in itertools.islice(train_loader, a.bn_recal)),
+                               seed=a.seed + epoch)
+                train_ds.transform = True
+            if a.infer_sampler:
+                val = evaluate_clouds(model, val_clouds, 1, a.pool_size, a.infer_sampler, a.mode, a.window,
+                                      a.seed, a.bn_eval)
+            else:
+                val = evaluate(model, val_loader, device, a.seed, bn_batch, a.max_batches)
             scheduler.step() if a.sched == 'cosine' else scheduler.step(val['mIoU'])
             hist.append({'epoch': epoch, 'loss': tl.avg, 'train_acc': 100 * ta.avg, 'val_mIoU': val['mIoU'], 'val_OA': val['OA']})
             log(f'epoch {epoch}/{a.epochs} | loss {tl.avg:.4f} | train acc {100 * ta.avg:.2f}% | '
@@ -226,7 +280,12 @@ def main(argv=None, build=None):
         model.load_state_dict(state.get('model_state_dict', state))
         cfg = state.get('config', {}) if isinstance(state, dict) else {}
         sampler, mode, window = cfg.get('sampler', a.sampler), cfg.get('mode', a.mode), cfg.get('window', a.window)
-        if sampler == 'stratified':
+        infer = cfg.get('infer_sampler', a.infer_sampler)
+        if infer:                               # label-free test on every point with the validation settings
+            s = evaluate_clouds(model, read_h5_dir(a.test_dir), a.votes, cfg.get('pool_size', a.pool_size), infer,
+                                mode, window, a.seed, cfg.get('bn_eval', a.bn_eval), log)
+            log(f'TEST [{mode}/{sampler} training, {infer} label-free inference, all points]')
+        elif sampler == 'stratified':
             test_ds, test_loader = make_loader(a.test_dir, a.test_sample_rate, a.batch_size, False, a.workers, sampler)
             s = evaluate(model, test_loader, device, a.seed, bn_batch)
             log(f'TEST [stratified, label-dependent protocol] ({len(test_ds)} samples)')
@@ -238,7 +297,8 @@ def main(argv=None, build=None):
                     xyz = np.asarray(f['points']); gt = np.asarray(f['labels'])
                     rgb = np.asarray(f['colors'], np.float32) if 'colors' in f else None
                 pred = predict(model, xyz, rgb, votes=a.votes, max_points=cfg.get('pool_size', a.pool_size),
-                               sampler=sampler, mode=mode, window=window, seed=a.seed)
+                               sampler=sampler, mode=mode, window=window, seed=a.seed,
+                               bn=cfg.get('bn_eval', a.bn_eval))
                 c = confusion_matrix(gt, pred, NUM_CLASSES); cm += c
                 per_file[Path(path).stem] = sf = segmentation_scores(c, CLASS_NAMES)
                 log(f'  {Path(path).stem}: {len(xyz):,} pts  OA {sf["OA"]:.2f}  mIoU {sf["mIoU"]:.2f}')

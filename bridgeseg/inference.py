@@ -34,6 +34,39 @@ def _bn_batch_statistics(model, enable):
                 m.momentum = getattr(m, '_saved_momentum', 0.1)
 
 
+@torch.no_grad()
+def recalibrate_bn(model, batches, seed=0):
+    """Re-estimate the BatchNorm running statistics ("precise BN").
+
+    The running statistics kept during training (momentum 0.1) follow the last few dozen
+    batches and can drift far enough to ruin ``eval()`` predictions while the weights are
+    fine. Here every BatchNorm is reset and averaged (``momentum=None``) over ``batches``.
+    Only BatchNorm layers run in training mode (dropout stays off); weights do not change.
+
+    batches : iterable of (points, colors) tensors (B, N, 3), drawn the way the TRAINING
+        samples are drawn (same sampler, mode and size; a few hundred batches), from
+        training bridges only. Batches drawn with another sampler give statistics that do
+        not fit the weights: check the result on validation bridges.
+    """
+    bns = [m for m in model.modules() if isinstance(m, nn.modules.batchnorm._BatchNorm)]
+    saved = [m.momentum for m in bns]
+    device = next(model.parameters()).device
+    model.eval()
+    for m in bns:
+        m.reset_running_stats()
+        m.momentum = None
+        m.train()
+    try:
+        with torch.random.fork_rng(devices=[device] if device.type == 'cuda' else []):
+            torch.manual_seed(seed)                  # random start of the farthest-point sampling
+            for pts, col in batches:
+                model(pts.to(device), col.to(device))
+    finally:
+        for m, mo in zip(bns, saved):
+            m.momentum = mo
+        model.eval()
+
+
 def load_model(checkpoint, num_classes=5, k_neighbors=None, device=None):
     """Build BridgeSeg and load weights.
 
@@ -68,7 +101,7 @@ def _logits_bcn(out, C):
 @torch.no_grad()
 def predict(model, xyz, rgb=None, num_points=4096, votes=3, max_points=None,
             batch_size=16, seed=0, return_probs=False, progress=False, sampler=None,
-            mode=None, window=None):
+            mode=None, window=None, bn=None):
     """Predict a class label for every point (no labels used).
 
     Parameters
@@ -80,14 +113,18 @@ def predict(model, xyz, rgb=None, num_points=4096, votes=3, max_points=None,
     max_points : size of the sampler pool (predictions are copied back to all points)
     sampler, mode, window : how samples are drawn; default = the values stored in the
         checkpoint (they must match training). ``mode`` is 'window' (bridge-axis slices of
-        ``window`` metres) or 'global' (whole-bridge samples).
+        ``window`` metres) or 'global' (whole-bridge samples). A model trained with the
+        label-stratified sampler is predicted with its label-free ``infer_sampler``.
+    bn : 'batch' (default: batch statistics) or 'running' (stored running statistics,
+        re-estimated with :func:`recalibrate_bn`); default = ``bn_eval`` in the checkpoint
 
     Returns
     -------
     labels : (N,) int64; if ``return_probs`` also (N, C) float32 class probabilities
     """
     cfg = getattr(model, 'bridgeseg_config', {})
-    sampler = sampler or cfg.get('sampler', 'density')
+    sampler = sampler or cfg.get('infer_sampler') or cfg.get('sampler', 'density')
+    bn = bn or cfg.get('bn_eval', 'batch')
     mode = mode or cfg.get('mode', 'global')
     window = window or cfg.get('window', 10.0)
     if sampler == 'stratified':
@@ -121,7 +158,7 @@ def predict(model, xyz, rgb=None, num_points=4096, votes=3, max_points=None,
 
     prob = torch.zeros((len(sub), C), device=device)
     model.eval()
-    _bn_batch_statistics(model, True)
+    _bn_batch_statistics(model, bn == 'batch')
     try:
         it = range(0, len(samples), batch_size)
         if progress:

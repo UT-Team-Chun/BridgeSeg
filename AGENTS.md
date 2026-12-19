@@ -48,7 +48,8 @@ the mode of a trained checkpoint unless you retrain.
 2. **Several bridges in one file**, or a scan in millimetres or feet. One bridge per file, metres.
 3. **Evaluating a fine-tuned model in plain `eval()` mode after small-batch training** (batches of
    1-4): BatchNorm running statistics drift. `predict()` already uses batch statistics and is not
-   affected; your own evaluation code should re-estimate the running statistics first (CHANGELOG).
+   affected; your own evaluation code should re-estimate the running statistics first with
+   `bridgeseg.recalibrate_bn(model, batches)`, using batches from the **training sampler** (README §7.1).
 4. **Comparing against the paper with a different protocol.** The paper's numbers use the
    label-stratified loader (`--sampler stratified`, `global` mode), which needs ground-truth labels
    and is for reproduction only (README §5.2, §8). Label-free inference gives different numbers.
@@ -58,6 +59,7 @@ the mode of a trained checkpoint unless you retrain.
 
 - Fine-tune or train with `scripts/train.py`; keep the class definitions.
 - Tune `--window` to your span lengths and choose `--num_points` / `--votes` on validation bridges.
+- Global mode: `--sampler uniform --infer_sampler uniform --bn_eval running --bn_recal 200` (README §7.1).
 - Report which mode, window, sampler, `num_points` and `votes` were used; results depend on them.
 
 ## 6. Speed
