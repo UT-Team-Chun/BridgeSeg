@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-21
+
+### Documentation
+- README §7.1: how to predict every point of a large cloud directly in global mode (`max_points` above
+  the point count) instead of through the 2 M-point pool and nearest-neighbour copy.
+
 ## 2026-12-19
 
 ### Added

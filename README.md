@@ -267,6 +267,10 @@ python scripts/train.py --train_dir data/train --val_dir data/val --test_dir dat
   drift. `--bn_recal 200` re-estimates them from 200 training batches before each validation, and the
   checkpoint stores the result. In your own code, call `bridgeseg.recalibrate_bn(model, batches)`.
 - `predict()` and `scripts/predict.py` read these settings from the checkpoint.
+- By default a global-mode prediction runs on a pool of at most 2 M points and copies the result to
+  the other points by nearest neighbour. To predict every point of a larger cloud directly, pass a
+  `max_points` above its point count (`scripts/predict.py --max_points 100000000`, or
+  `predict(..., max_points=len(xyz))`). It is slower; choose on validation bridges.
 
 Compare it with the default window mode on your own validation bridges before choosing.
 
